@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272c36" />
+      <stop offset="100%" stop-color="#0f1216" />
+    </linearGradient>
+    <linearGradient id="bevel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4b5563" />
+      <stop offset="100%" stop-color="#111418" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#d4af37" />
+      <stop offset="100%" stop-color="#926c15" />
+    </linearGradient>
+    <linearGradient id="pianoGloss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27272a" />
+      <stop offset="45%" stop-color="#09090b" />
+      <stop offset="100%" stop-color="#18181b" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#chassis)" stroke="url(#bevel)" stroke-width="10" />
+  <rect x="92" y="92" width="840" height="840" rx="174" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="3" />
+
+  
+  <g fill="#161a20" stroke="#3b4252" stroke-width="4">
+    <circle cx="152" cy="152" r="18" /><circle cx="872" cy="152" r="18" />
+    <circle cx="152" cy="872" r="18" /><circle cx="872" cy="872" r="18" />
+  </g>
+  <g fill="#0a0c10">
+    <circle cx="152" cy="152" r="7" /><circle cx="872" cy="152" r="7" />
+    <circle cx="152" cy="872" r="7" /><circle cx="872" cy="872" r="7" />
+  </g>
+
+  
+  <path d="M 224,520 L 224,250 C 224,185 330,175 415,215 C 485,248 530,320 620,335 C 725,352 800,395 800,475 L 800,520 Z" fill="url(#pianoGloss)" stroke="url(#goldGrad)" stroke-width="10" stroke-linejoin="round" />
+  
+  <path d="M 278,492 L 365,248 M 340,492 L 485,305 M 425,492 L 620,378" stroke="url(#goldGrad)" stroke-opacity="0.45" stroke-width="6" stroke-linecap="round" />
+
+  
+  <rect x="200" y="544" width="624" height="148" rx="16" fill="#090b0f" stroke="url(#goldGrad)" stroke-width="6" />
+
+  
+  <g stroke="#090b0f" stroke-width="4">
+    <rect x="212" y="556" width="54" height="124" rx="4" fill="#27272a" stroke="#d4af37" stroke-width="2" />
+    <rect x="272" y="556" width="54" height="124" rx="4" fill="#27272a" stroke="#d4af37" stroke-width="2" />
+    <rect x="332" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="392" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="452" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="512" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="572" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="632" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="692" y="556" width="54" height="124" rx="4" fill="#f8fafc" />
+    <rect x="752" y="556" width="60" height="124" rx="4" fill="#f8fafc" />
+  </g>
+  
+  <g fill="#09090b">
+    <rect x="252" y="556" width="32" height="74" rx="3" stroke="#d4af37" stroke-width="1.5" />
+    <rect x="372" y="556" width="32" height="74" rx="3" />
+    <rect x="432" y="556" width="32" height="74" rx="3" />
+    <rect x="552" y="556" width="32" height="74" rx="3" />
+    <rect x="612" y="556" width="32" height="74" rx="3" />
+    <rect x="672" y="556" width="32" height="74" rx="3" />
+  </g>
+
+  
+  <text x="512" y="814" text-anchor="middle" fill="#f3f4f6" font-family="&#39;Inter&#39;,&#39;Segoe UI&#39;,&#39;Ubuntu&#39;,sans-serif" font-size="68" font-weight="800" letter-spacing="7">CLASSIC 290</text>
+  <rect x="382" y="850" width="260" height="8" rx="4" fill="url(#goldGrad)" />
+</svg>

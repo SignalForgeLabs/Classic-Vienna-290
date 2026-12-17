@@ -56,6 +56,7 @@ private:
     std::atomic<float> splitCenterNote   { 60.0f }; // C4
     std::atomic<float> overlapWidth      { 7.0f };  // 7 semitones (Perfect 5th)
     std::atomic<float> crossfeedAmount   { 0.15f }; // subtle soundboard bleed
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedCrossfeed;
 
     double sampleRate = 44100.0;
     int maxBlockSize  = 512;

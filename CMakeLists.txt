@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ClassicVienna290 VERSION 1.0.0 LANGUAGES C CXX)
+project(ClassicVienna290 VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,7 +59,14 @@ else()
     set(AUTO_COPY_AFTER_BUILD TRUE)
 endif()
 
+set(SFAL_ICON_BIG   "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/exported/png/classic_290_1024.png")
+set(SFAL_ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/exported/png/classic_290_128.png")
+if(EXISTS "${SFAL_ICON_BIG}" AND EXISTS "${SFAL_ICON_SMALL}")
+    set(SFAL_ICON_ARGS ICON_BIG "${SFAL_ICON_BIG}" ICON_SMALL "${SFAL_ICON_SMALL}")
+endif()
+
 juce_add_plugin(ClassicVienna290
+    VERSION 2.0.0
     COMPANY_NAME "Signal Forge Audio Labs"
     BUNDLE_ID "com.SignalForgeAudioLabs.ClassicVienna290"
     DESCRIPTION "97-Key Concert Grand Piano"
@@ -73,6 +80,7 @@ juce_add_plugin(ClassicVienna290
     PLUGIN_CODE Cv90
     FORMATS ${PLUGIN_FORMATS}
     PRODUCT_NAME "Classic Vienna 290"
+    ${SFAL_ICON_ARGS}
 )
 
 # 4. Source Files & Include Directories

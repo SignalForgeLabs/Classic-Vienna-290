@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-VERSION="1.0.0"
+VERSION="${1:-2.0.0}"
 DIST_DIR="$REPO_ROOT/dist/linux"
 PKG_DIR="$DIST_DIR/Classic_Vienna_290_Linux_v${VERSION}"
 
@@ -41,6 +41,12 @@ chmod +x "$PKG_DIR/Classic Vienna 290"
 cp packaging/common/README_INSTALL.txt "$PKG_DIR/README.txt"
 cp "$SCRIPT_DIR/uninstall.sh" "$PKG_DIR/uninstall.sh"
 chmod +x "$PKG_DIR/uninstall.sh"
+if [ -f "assets/icons/exported/png/classic_290_512.png" ]; then
+    cp "assets/icons/exported/png/classic_290_512.png" "$PKG_DIR/classic_290.png"
+fi
+if [ -f "assets/Classic 290.svg" ]; then
+    cp "assets/Classic 290.svg" "$PKG_DIR/classic_290.svg"
+fi
 
 cat << 'INSTALL_EOF' > "$PKG_DIR/install.sh"
 #!/usr/bin/env bash
@@ -96,20 +102,35 @@ if [ ! -f "$SETTINGS_FILE" ] || grep -q 'name="audioSetup" val=""' "$SETTINGS_FI
 SETTINGS_EOF
 fi
 
-# 4. Create desktop launcher shortcut
+# 4. Install launcher icons & create desktop shortcut
 DESKTOP_DIR="$HOME/Desktop"
 APPS_DIR="$HOME/.local/share/applications"
-mkdir -p "$APPS_DIR"
+ICON_PNG_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
+ICON_SVG_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$APPS_DIR" "$ICON_PNG_DIR" "$ICON_SVG_DIR"
 rm -f "$APPS_DIR/bosendorfer-imperial-290.desktop" "$DESKTOP_DIR/Bosendorfer_Imperial_290.desktop"
+
+ICON_FIELD="audio-card"
+if [ -f "$SCRIPT_DIR/classic_290.png" ]; then
+    cp "$SCRIPT_DIR/classic_290.png" "$ICON_PNG_DIR/classic_290.png"
+    ICON_FIELD="classic_290"
+fi
+if [ -f "$SCRIPT_DIR/classic_290.svg" ]; then
+    cp "$SCRIPT_DIR/classic_290.svg" "$ICON_SVG_DIR/classic_290.svg"
+    ICON_FIELD="classic_290"
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+fi
 
 cat << DESKTOP_EOF > "$APPS_DIR/classic-vienna-290.desktop"
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=Classic Vienna 290
-Comment=Classic Vienna 290 by Signal Forge Audio Labs
+Comment=Concert Grand Piano
 Exec=$DEST_BIN/classic-vienna-290
-Icon=audio-card
+Icon=$ICON_FIELD
 Terminal=false
 Categories=AudioVideo;Audio;Music;
 StartupNotify=true
@@ -147,7 +168,7 @@ cat << 'RUN_HEADER_EOF' > "$RUN_INSTALLER"
 #!/usr/bin/env bash
 set -e
 echo "=========================================================="
-echo " Classic Vienna 290 v1.0.0 Self-Extracting Installer"
+echo " Classic Vienna 290 v2.0.0 Self-Extracting Installer"
 echo " by Signal Forge Audio Labs"
 echo "=========================================================="
 TMP_EXTRACT="$(mktemp -d /tmp/classic_vienna_installer.XXXXXX)"
@@ -156,9 +177,9 @@ ARCHIVE_LINE=$(awk '/^__ARCHIVE_BELOW__/ {print NR + 1; exit 0; }' "$0")
 tail -n +"$ARCHIVE_LINE" "$0" | tar -xz -C "$TMP_EXTRACT"
 if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "uninstall" ]; then
     shift
-    bash "$TMP_EXTRACT/Classic_Vienna_290_Linux_v1.0.0/uninstall.sh" "$@"
+    bash "$TMP_EXTRACT/Classic_Vienna_290_Linux_v2.0.0/uninstall.sh" "$@"
 else
-    bash "$TMP_EXTRACT/Classic_Vienna_290_Linux_v1.0.0/install.sh" "$@"
+    bash "$TMP_EXTRACT/Classic_Vienna_290_Linux_v2.0.0/install.sh" "$@"
 fi
 exit 0
 __ARCHIVE_BELOW__
@@ -174,6 +195,8 @@ chmod 755 "$DEB_STAGE/DEBIAN"
 mkdir -p "$DEB_STAGE/usr/bin"
 mkdir -p "$DEB_STAGE/usr/lib/vst3"
 mkdir -p "$DEB_STAGE/usr/share/applications"
+mkdir -p "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps"
+mkdir -p "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps"
 
 cp "$REPO_ROOT/$STANDALONE_SRC" "$DEB_STAGE/usr/bin/classic-vienna-290"
 chmod 755 "$DEB_STAGE/usr/bin/classic-vienna-290"
@@ -182,14 +205,23 @@ chmod 755 "$DEB_STAGE/usr/bin/classic-vienna-290-uninstall"
 cp -R "$REPO_ROOT/$VST3_SRC" "$DEB_STAGE/usr/lib/vst3/Classic Vienna 290.vst3"
 chmod -R 755 "$DEB_STAGE/usr/lib/vst3/Classic Vienna 290.vst3"
 
+if [ -f "$REPO_ROOT/assets/icons/exported/png/classic_290_512.png" ]; then
+    cp "$REPO_ROOT/assets/icons/exported/png/classic_290_512.png" "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/classic_290.png"
+    chmod 644 "$DEB_STAGE/usr/share/icons/hicolor/512x512/apps/classic_290.png"
+fi
+if [ -f "$REPO_ROOT/assets/Classic 290.svg" ]; then
+    cp "$REPO_ROOT/assets/Classic 290.svg" "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/classic_290.svg"
+    chmod 644 "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/classic_290.svg"
+fi
+
 cat << 'DEB_DESKTOP_EOF' > "$DEB_STAGE/usr/share/applications/classic-vienna-290.desktop"
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=Classic Vienna 290
-Comment=Classic Vienna 290 by Signal Forge Audio Labs
+Comment=Concert Grand Piano
 Exec=/usr/bin/classic-vienna-290
-Icon=audio-card
+Icon=classic_290
 Terminal=false
 Categories=AudioVideo;Audio;Music;
 StartupNotify=true

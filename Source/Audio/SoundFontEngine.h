@@ -2,7 +2,8 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
-#include "../ThirdParty/tsf.h"
+#include "tsf.h"
+#include "AssetShield.h"
 #include <vector>
 #include <atomic>
 #include <algorithm>
@@ -17,9 +18,11 @@ public:
         close();
     }
 
-    bool loadFromMemory(const void* data, int sizeBytes, const juce::String& sourceLabel = "Embedded Bosendorfer Imperial")
+    bool loadFromMemory(const void* data, int sizeBytes, const juce::String& sourceLabel = "Vienna_290_Full.sf2")
     {
-        tsf* newFont = tsf_load_memory(data, sizeBytes);
+        tsf* newFont = AssetShield::loadSoundFont(data, sizeBytes);
+        if (!newFont)
+            newFont = tsf_load_memory(data, sizeBytes);
         if (!newFont)
             return false;
 
@@ -48,7 +51,9 @@ public:
         currentSampleRate = static_cast<float>(sampleRate > 0.0 ? sampleRate : 44100.0);
         if (soundFont)
         {
+            tsf_reset(soundFont);
             tsf_set_output(soundFont, TSF_STEREO_INTERLEAVED, static_cast<int>(currentSampleRate), 0.0f);
+            activeVoiceCount.store(0, std::memory_order_relaxed);
         }
         const size_t cap = static_cast<size_t>(juce::jmax(512, maxBlockSize) * 2);
         interleavedBuffer.resize(cap, 0.0f);
@@ -114,41 +119,19 @@ public:
     }
 
     // Standard single-buffer stereo render (used when Mic Section is bypassed)
-    void renderBlock(juce::AudioBuffer<float>& buffer)
-    {
-        const int numSamples = buffer.getNumSamples();
-        if (numSamples <= 0)
-            return;
-
-        const juce::SpinLock::ScopedTryLockType lock(renderLock);
-        if (!lock.isLocked() || !soundFont)
-            return;
-
-        if (interleavedBuffer.size() < static_cast<size_t>(numSamples * 2))
-            interleavedBuffer.resize(static_cast<size_t>(numSamples * 2), 0.0f);
-
-        tsf_render_float(soundFont, interleavedBuffer.data(), numSamples, 0);
-
-        auto* leftOut = buffer.getWritePointer(0);
-        auto* rightOut = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            leftOut[i] += interleavedBuffer[static_cast<size_t>(i * 2)];
-            if (rightOut)
-                rightOut[i] += interleavedBuffer[static_cast<size_t>(i * 2 + 1)];
-        }
-
-        activeVoiceCount.store(tsf_active_voice_count(soundFont), std::memory_order_relaxed);
-    }
+    void renderBlock(juce::AudioBuffer<float>& buffer) noexcept;
 
     // Per-voice Equal-Power Keyboard Split render into bufferBass (Mic A) and bufferTreble (Mic B)
+    // with per-sample split gain interpolation and optional unsplit dryBypassBuffer capture
     void renderSplitBlock(juce::AudioBuffer<float>& bufferBass,
                           juce::AudioBuffer<float>& bufferTreble,
+                          juce::AudioBuffer<float>* dryBypassBuffer,
                           int startSample,
                           int numSamples,
-                          float splitCenterNote = 60.0f,
-                          float crossfadeRange = 7.0f);
+                          float startSplitCenter,
+                          float endSplitCenter,
+                          float startCrossfadeRange,
+                          float endCrossfadeRange) noexcept;
 
     void setPolyphony(int maxVoices)
     {
@@ -168,12 +151,30 @@ public:
         if (count <= 0)
             return;
 
-        currentPresetIndex = juce::jlimit(0, count - 1, presetIndex);
+        const int clamped = juce::jlimit(0, count - 1, presetIndex);
+        currentPresetIndex.store(clamped, std::memory_order_relaxed);
         for (int ch = 0; ch < 16; ++ch)
-            tsf_channel_set_presetindex(soundFont, ch, currentPresetIndex);
+            tsf_channel_set_presetindex(soundFont, ch, clamped);
     }
 
-    int getPresetIndex() const noexcept { return currentPresetIndex; }
+    // Non-blocking preset switch safe to call from the audio thread (MIDI Program Change)
+    void setPresetIndexRealtime(int presetIndex) noexcept
+    {
+        const juce::SpinLock::ScopedTryLockType lock(renderLock);
+        if (!lock.isLocked() || !soundFont)
+            return;
+
+        const int count = tsf_get_presetcount(soundFont);
+        if (count <= 0)
+            return;
+
+        const int clamped = juce::jlimit(0, count - 1, presetIndex);
+        currentPresetIndex.store(clamped, std::memory_order_relaxed);
+        for (int ch = 0; ch < 16; ++ch)
+            tsf_channel_set_presetindex(soundFont, ch, clamped);
+    }
+
+    int getPresetIndex() const noexcept { return currentPresetIndex.load(std::memory_order_relaxed); }
 
     int getPresetCount() const
     {
@@ -183,7 +184,21 @@ public:
 
     juce::StringArray getPresetNames() const
     {
+        static const char* const kStandardViennaPresets[] = {
+            "Vienna Imperial Stage",
+            "Konzerthaus Ambient Grand",
+            "Vienna Scoring Studio",
+            "Vienna Intimate Salon"
+        };
+        static const char* const kBriteViennaPresets[] = {
+            "Konzerthaus Ambient Grand",
+            "Vienna Imperial Brite",
+            "Vienna Concert Stage",
+            "Vienna Recital Hall"
+        };
+
         juce::StringArray names;
+        const bool isBriteBank = getCurrentSourceName().containsIgnoreCase("Brite");
         const juce::SpinLock::ScopedLockType lock(renderLock);
         if (soundFont)
         {
@@ -192,8 +207,19 @@ public:
             {
                 const char* rawName = tsf_get_presetname(soundFont, i);
                 juce::String name = rawName ? juce::String::fromUTF8(rawName).trim() : juce::String();
-                if (name.isEmpty())
-                    name = "Preset " + juce::String(i + 1);
+
+                name = name.replace("Bösendorfer", "Vienna", true)
+                           .replace("Bosendorfer", "Vienna", true)
+                           .replace("Bosen", "Vienna", true)
+                           .trim();
+
+                if (name.isEmpty() || !loadedFile.existsAsFile())
+                {
+                    if (i < 4)
+                        name = isBriteBank ? kBriteViennaPresets[i] : kStandardViennaPresets[i];
+                    else if (name.isEmpty())
+                        name = "Vienna 290 Preset " + juce::String(i + 1);
+                }
                 names.add(name);
             }
         }
@@ -221,7 +247,7 @@ public:
 
     bool isLoaded() const noexcept
     {
-        return soundFont != nullptr;
+        return loadedFlag.load(std::memory_order_acquire);
     }
 
     juce::String getCurrentSourceName() const
@@ -243,6 +269,7 @@ public:
             const juce::SpinLock::ScopedLockType lock(renderLock);
             oldFont = soundFont;
             soundFont = nullptr;
+            loadedFlag.store(false, std::memory_order_release);
             activeVoiceCount.store(0, std::memory_order_relaxed);
         }
         if (oldFont)
@@ -252,6 +279,7 @@ public:
 private:
     void configureNewInstance(tsf* instance);
     static void extendSubContraRegister(tsf* instance);
+    static void sanitizeRegionBounds(tsf* instance);
 
     void swapSoundFont(tsf* newFont, const juce::String& sourceLabel, const juce::File& sourceFile)
     {
@@ -260,6 +288,7 @@ private:
             const juce::SpinLock::ScopedLockType lock(renderLock);
             oldFont = soundFont;
             soundFont = newFont;
+            loadedFlag.store(newFont != nullptr, std::memory_order_release);
             activeVoiceCount.store(0, std::memory_order_relaxed);
         }
         {
@@ -274,9 +303,10 @@ private:
     mutable juce::SpinLock renderLock;
     mutable juce::CriticalSection metadataLock;
     tsf* soundFont { nullptr };
+    std::atomic<bool> loadedFlag { false };
     float currentSampleRate { 44100.0f };
     int maxVoicesLimit { 256 };
-    int currentPresetIndex { 0 };
+    std::atomic<int> currentPresetIndex { 0 };
     float currentTuningSemitones { 0.0f };
     std::atomic<int> activeVoiceCount { 0 };
     std::vector<float> interleavedBuffer;

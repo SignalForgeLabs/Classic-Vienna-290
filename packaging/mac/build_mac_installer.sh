@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-VERSION="1.0.0"
+VERSION="${1:-2.0.0}"
 BUNDLE_ID="com.SignalForgeAudioLabs.ClassicVienna290"
 DIST_DIR="$REPO_ROOT/dist/mac"
 BUILD_DIR="$REPO_ROOT/build"

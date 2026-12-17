@@ -91,16 +91,26 @@ public:
     juce::MidiKeyboardState keyboardState;
 
 private:
+    void processChunk(juce::AudioBuffer<float>& chunkBuffer,
+                      const juce::MidiBuffer& midiMessages,
+                      int midiWindowStart,
+                      int midiWindowLength) noexcept;
     void renderSoundFontBlock(juce::AudioBuffer<float>& buffer,
-                              juce::MidiBuffer& midiMessages,
+                              const juce::MidiBuffer& midiMessages,
+                              int midiWindowStart,
+                              int midiWindowLength,
                               float velocityCurve,
                               float keyNoiseGain,
                               float pedalNoiseGain,
-                              bool micBypassed,
-                              float splitCenterNote,
-                              float splitCrossfadeWidth);
-    void handleSustainPedalCc64(int ccVal);
-    void updateImpulses(bool forceReload);
+                              bool useMicPath,
+                              bool captureDryBypass,
+                              float startSplitCenter,
+                              float endSplitCenter,
+                              float startSplitWidth,
+                              float endSplitWidth) noexcept;
+    void handleSustainPedalCc64(int ccVal) noexcept;
+    void updateImpulses(bool forceReload) noexcept;
+    void resetDcBlocker() noexcept;
 
     SoundFontEngine sfEngine;
     PianoAcousticEngine acousticEngine;
@@ -109,12 +119,43 @@ private:
 
     juce::AudioBuffer<float> bufferBass;
     juce::AudioBuffer<float> bufferTreble;
+    juce::AudioBuffer<float> bufferDryBypass;
+
+    // Cached atomic parameter pointers (zero string lookups on audio thread)
+    std::atomic<float>* paramBassMicType        { nullptr };
+    std::atomic<float>* paramBassMicGain        { nullptr };
+    std::atomic<float>* paramTrebleMicType      { nullptr };
+    std::atomic<float>* paramTrebleMicGain      { nullptr };
+    std::atomic<float>* paramMicSectionBypassed { nullptr };
+    std::atomic<float>* paramSplitCenter        { nullptr };
+    std::atomic<float>* paramSplitWidth         { nullptr };
+    std::atomic<float>* paramMicCrossfeed       { nullptr };
+    std::atomic<float>* paramRoomIrType         { nullptr };
+    std::atomic<float>* paramRoomMix            { nullptr };
+    std::atomic<float>* paramMasterGain         { nullptr };
+    std::atomic<float>* paramVelCurve           { nullptr };
+    std::atomic<float>* paramLidPosition        { nullptr };
+    std::atomic<float>* paramTuningSt           { nullptr };
+    std::atomic<float>* paramKeyNoise           { nullptr };
+    std::atomic<float>* paramPedalNoise         { nullptr };
+
+    // Audio-thread parameter smoothers (10-15 ms anti-click ramps)
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedMasterGain;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedSplitCenter;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedSplitWidth;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedTuningSt;
+
+    // 1st-order DC-blocking high-pass filter (~7 Hz) state for stereo output
+    float dcCoeff { 0.999f };
+    std::array<float, 2> dcPrevIn  { 0.0f, 0.0f };
+    std::array<float, 2> dcPrevOut { 0.0f, 0.0f };
 
     int activeBassMicIndex { -1 };
     int activeTrebleMicIndex { -1 };
     int activeRoomIndex { -1 };
 
     double currentSampleRate { 44100.0 };
+    int preparedBlockSize { 512 };
     std::atomic<bool> trialExpiredAtLaunch { false };
     bool pedalWasDown { false };
     double pedalDownTimestamp { 0.0 };

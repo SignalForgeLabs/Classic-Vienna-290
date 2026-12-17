@@ -1,5 +1,6 @@
 # Build & binary outputs
 build/
+cmake-build-*/
 .cache/
 *.so
 *.vst3
@@ -8,9 +9,19 @@ build/
 *.a
 *.o
 *.out
+*.log
 
 # Local JUCE symlink (CI fetches JUCE via CMake FetchContent)
 /JUCE
+
+# Deployment configs & secrets
+.vscode/pro-deployer.json
+.vscode/sftp.json
+*.key
+*.pem
+*.sfalic
+*secret*
+*private*
 
 # IDE & OS clutter
 .DS_Store
@@ -19,8 +30,13 @@ compile_commands.json
 
 # Packaging dist outputs
 dist/
+Dist/
 *.pkg
 *.dmg
 *.tar.gz
 *.zip
+
+# Keep exported launch icons tracked for CI builds
+!assets/icons/exported/**
+!Assets/Icons/Exported/**
 

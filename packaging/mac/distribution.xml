@@ -5,10 +5,10 @@
     <options customize="always" require-scripts="false" hostArchitectures="x86_64,arm64"/>
 
     <!-- Component Packages -->
-    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.vst3" version="1.0.0" onConclusion="none">ClassicVienna290_VST3.pkg</pkg-ref>
-    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.au" version="1.0.0" onConclusion="none">ClassicVienna290_AU.pkg</pkg-ref>
-    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.app" version="1.0.0" onConclusion="none">ClassicVienna290_Standalone.pkg</pkg-ref>
-    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.docs" version="1.0.0" onConclusion="none">ClassicVienna290_Support.pkg</pkg-ref>
+    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.vst3" version="2.0.0" onConclusion="none">ClassicVienna290_VST3.pkg</pkg-ref>
+    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.au" version="2.0.0" onConclusion="none">ClassicVienna290_AU.pkg</pkg-ref>
+    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.app" version="2.0.0" onConclusion="none">ClassicVienna290_Standalone.pkg</pkg-ref>
+    <pkg-ref id="com.SignalForgeAudioLabs.ClassicVienna290.docs" version="2.0.0" onConclusion="none">ClassicVienna290_Support.pkg</pkg-ref>
 
     <!-- User Selection Tree -->
     <choices-outline>

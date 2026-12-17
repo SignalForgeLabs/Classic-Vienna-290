@@ -35,6 +35,24 @@ BosendorferAudioProcessor::BosendorferAudioProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "Parameters", createParameterLayout())
 {
+    // Cache raw atomic parameter pointers once (zero string lookups on audio thread)
+    paramBassMicType        = apvts.getRawParameterValue(IDs::bassMicType.getParamID());
+    paramBassMicGain        = apvts.getRawParameterValue(IDs::bassMicGain.getParamID());
+    paramTrebleMicType      = apvts.getRawParameterValue(IDs::trebleMicType.getParamID());
+    paramTrebleMicGain      = apvts.getRawParameterValue(IDs::trebleMicGain.getParamID());
+    paramMicSectionBypassed = apvts.getRawParameterValue(IDs::micSectionBypassed.getParamID());
+    paramSplitCenter        = apvts.getRawParameterValue(IDs::splitCenter.getParamID());
+    paramSplitWidth         = apvts.getRawParameterValue(IDs::splitWidth.getParamID());
+    paramMicCrossfeed       = apvts.getRawParameterValue(IDs::micCrossfeed.getParamID());
+    paramRoomIrType         = apvts.getRawParameterValue(IDs::roomIrType.getParamID());
+    paramRoomMix            = apvts.getRawParameterValue(IDs::roomMix.getParamID());
+    paramMasterGain         = apvts.getRawParameterValue(IDs::masterGain.getParamID());
+    paramVelCurve           = apvts.getRawParameterValue(IDs::velCurve.getParamID());
+    paramLidPosition        = apvts.getRawParameterValue(IDs::lidPosition.getParamID());
+    paramTuningSt           = apvts.getRawParameterValue(IDs::tuningSt.getParamID());
+    paramKeyNoise           = apvts.getRawParameterValue(IDs::keyNoise.getParamID());
+    paramPedalNoise         = apvts.getRawParameterValue(IDs::pedalNoise.getParamID());
+
     LicenseManager::getInstance().checkStoredLicense();
     trialExpiredAtLaunch.store(LicenseManager::getInstance().isTrialExpiredNow(), std::memory_order_relaxed);
     loadEmbeddedSoundFont(EmbeddedBank::Standard);
@@ -132,37 +150,66 @@ void BosendorferAudioProcessor::setSoftPedalFromUI(bool down)
     softPedalDown.store(down, std::memory_order_relaxed);
 }
 
+void BosendorferAudioProcessor::resetDcBlocker() noexcept
+{
+    dcPrevIn  = { 0.0f, 0.0f };
+    dcPrevOut = { 0.0f, 0.0f };
+}
+
 void BosendorferAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
+    preparedBlockSize = juce::jmax(1, samplesPerBlock);
     pedalWasDown = sustainPedalDown.load(std::memory_order_relaxed);
     pedalDownTimestamp = 0.0;
     damperClunk.prepare(currentSampleRate);
 
-    sfEngine.prepare(sampleRate, samplesPerBlock);
+    // 1st-order DC-blocking HPF coefficient (~7 Hz)
+    dcCoeff = static_cast<float>(std::exp(-juce::MathConstants<double>::twoPi * 7.0 / currentSampleRate));
+    resetDcBlocker();
+
+    // Initialize parameter smoothers (12-15 ms anti-click ramps)
+    const float initialMasterDb = paramMasterGain != nullptr ? paramMasterGain->load(std::memory_order_relaxed) : 0.0f;
+    const float initialUnaCorda = softPedalDown.load(std::memory_order_relaxed) ? -2.5f : 0.0f;
+    const bool mutedAtStart = !LicenseManager::getInstance().isLicensed()
+                           && trialExpiredAtLaunch.load(std::memory_order_relaxed);
+    smoothedMasterGain.reset(currentSampleRate, 0.012);
+    smoothedMasterGain.setCurrentAndTargetValue(mutedAtStart ? 0.0f : juce::Decibels::decibelsToGain(initialMasterDb + initialUnaCorda));
+
+    smoothedSplitCenter.reset(currentSampleRate, 0.012);
+    smoothedSplitCenter.setCurrentAndTargetValue(paramSplitCenter != nullptr ? paramSplitCenter->load(std::memory_order_relaxed) : 61.0f);
+
+    smoothedSplitWidth.reset(currentSampleRate, 0.012);
+    smoothedSplitWidth.setCurrentAndTargetValue(paramSplitWidth != nullptr ? paramSplitWidth->load(std::memory_order_relaxed) : 16.0f);
+
+    smoothedTuningSt.reset(currentSampleRate, 0.015);
+    smoothedTuningSt.setCurrentAndTargetValue(paramTuningSt != nullptr ? paramTuningSt->load(std::memory_order_relaxed) : 0.0f);
+
+    sfEngine.prepare(currentSampleRate, preparedBlockSize);
 
     if (!sfEngine.isLoaded())
         loadEmbeddedSoundFont(currentEmbeddedBank.load(std::memory_order_relaxed));
 
-    const int safeBlock = juce::jmax(1, samplesPerBlock);
-    bufferBass.setSize(2, safeBlock);
-    bufferTreble.setSize(2, safeBlock);
+    bufferBass.setSize(2, preparedBlockSize);
+    bufferTreble.setSize(2, preparedBlockSize);
+    bufferDryBypass.setSize(2, preparedBlockSize);
     bufferBass.clear();
     bufferTreble.clear();
+    bufferDryBypass.clear();
 
     juce::dsp::ProcessSpec spec;
     spec.sampleRate = currentSampleRate;
-    spec.maximumBlockSize = static_cast<juce::uint32>(safeBlock);
+    spec.maximumBlockSize = static_cast<juce::uint32>(preparedBlockSize);
     spec.numChannels = 2;
 
     acousticEngine.prepare(spec);
     updateImpulses(true);
 }
 
-void BosendorferAudioProcessor::handleSustainPedalCc64(int ccVal)
+void BosendorferAudioProcessor::handleSustainPedalCc64(int ccVal) noexcept
 {
     const bool isDown = (ccVal >= 64);
-    const float pedalNoiseSetting = apvts.getRawParameterValue("pedal_noise")->load(); // 0.0 to 1.0
+    const float pedalNoiseSetting = paramPedalNoise != nullptr ? paramPedalNoise->load(std::memory_order_relaxed) : 0.0f;
 
     if (isDown && !pedalWasDown)
     {
@@ -178,7 +225,6 @@ void BosendorferAudioProcessor::handleSustainPedalCc64(int ccVal)
         if (pedalNoiseSetting > 0.01f)
         {
             // Rapid foot release: full velocity thump
-            // For standard 0/127 switches, duration held or sudden release sets full snap
             damperClunk.trigger(1.0f, pedalNoiseSetting);
         }
     }
@@ -192,6 +238,7 @@ void BosendorferAudioProcessor::releaseResources()
     sfEngine.allNotesOff();
     damperClunk.reset();
     acousticEngine.reset();
+    resetDcBlocker();
 }
 
 bool BosendorferAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -200,39 +247,38 @@ bool BosendorferAudioProcessor::isBusesLayoutSupported(const BusesLayout& layout
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
-void BosendorferAudioProcessor::updateImpulses(bool forceReload)
+void BosendorferAudioProcessor::updateImpulses(bool forceReload) noexcept
 {
-    const int currentBassMic   = static_cast<int>(apvts.getRawParameterValue(IDs::bassMicType.getParamID())->load());
-    const int currentTrebleMic = static_cast<int>(apvts.getRawParameterValue(IDs::trebleMicType.getParamID())->load());
-    const int currentRoom      = static_cast<int>(apvts.getRawParameterValue(IDs::roomIrType.getParamID())->load());
+    const int currentBassMic   = paramBassMicType   != nullptr ? static_cast<int>(paramBassMicType->load(std::memory_order_relaxed)) : 1;
+    const int currentTrebleMic = paramTrebleMicType != nullptr ? static_cast<int>(paramTrebleMicType->load(std::memory_order_relaxed)) : 0;
+    const int currentRoom      = paramRoomIrType    != nullptr ? static_cast<int>(paramRoomIrType->load(std::memory_order_relaxed)) : 1;
 
     if (forceReload || currentBassMic != activeBassMicIndex)
     {
-        activeBassMicIndex = currentBassMic;
         const void* data = nullptr;
         size_t size = 0;
-        getMicImpulseResource(activeBassMicIndex, data, size);
-        micLoader.queueMemoryLoad(MicSlot::Bass, data, size);
+        getMicImpulseResource(currentBassMic, data, size);
+        if (micLoader.queueMemoryLoad(MicSlot::Bass, data, size))
+            activeBassMicIndex = currentBassMic;
     }
 
     if (forceReload || currentTrebleMic != activeTrebleMicIndex)
     {
-        activeTrebleMicIndex = currentTrebleMic;
         const void* data = nullptr;
         size_t size = 0;
-        getMicImpulseResource(activeTrebleMicIndex, data, size);
-        micLoader.queueMemoryLoad(MicSlot::Treble, data, size);
+        getMicImpulseResource(currentTrebleMic, data, size);
+        if (micLoader.queueMemoryLoad(MicSlot::Treble, data, size))
+            activeTrebleMicIndex = currentTrebleMic;
     }
 
     if (forceReload || currentRoom != activeRoomIndex)
     {
-        activeRoomIndex = currentRoom;
-        acousticEngine.setRoomDryBypass(activeRoomIndex == 0);
+        acousticEngine.setRoomDryBypass(currentRoom == 0);
 
         const void* rawData = nullptr;
         size_t rawSize = 0;
 
-        switch (activeRoomIndex)
+        switch (currentRoom)
         {
             case 0: // Dry (blank IR - no change to dry sound)
                 rawData = BinaryData::venue_dry_enc_wav;
@@ -268,61 +314,97 @@ void BosendorferAudioProcessor::updateImpulses(bool forceReload)
                 break;
         }
 
+        // Lock-free, zero-allocation handoff to background MicAssetLoader thread
         if (rawData != nullptr && rawSize > 0)
         {
-            // Decrypt in RAM without writing unencrypted WAV files to disk
-            auto decryptedBlock = IRShieldLoader::decryptIR(rawData, rawSize);
-            acousticEngine.loadRoomImpulse(decryptedBlock.getData(), decryptedBlock.getSize());
+            if (micLoader.queueMemoryLoad(MicSlot::Room, rawData, rawSize))
+                activeRoomIndex = currentRoom;
+        }
+        else
+        {
+            activeRoomIndex = currentRoom;
         }
     }
 }
 
 void BosendorferAudioProcessor::renderSoundFontBlock(juce::AudioBuffer<float>& buffer,
-                                                     juce::MidiBuffer& midiMessages,
+                                                     const juce::MidiBuffer& midiMessages,
+                                                     int midiWindowStart,
+                                                     int midiWindowLength,
                                                      float velocityCurve,
                                                      float keyNoiseGain,
                                                      float pedalNoiseGain,
-                                                     bool micBypassed,
-                                                     float splitCenterNote,
-                                                     float splitCrossfadeWidth)
+                                                     bool useMicPath,
+                                                     bool captureDryBypass,
+                                                     float startSplitCenter,
+                                                     float endSplitCenter,
+                                                     float startSplitWidth,
+                                                     float endSplitWidth) noexcept
 {
-    const int totalSamples = buffer.getNumSamples();
+    const int totalSamples = juce::jmin(buffer.getNumSamples(), midiWindowLength);
+    if (totalSamples <= 0)
+        return;
+
+    const int midiWindowEnd = midiWindowStart + totalSamples;
     int currentSample = 0;
 
-    if (!micBypassed)
+    if (useMicPath)
     {
-        if (bufferBass.getNumSamples() < totalSamples)
-        {
-            bufferBass.setSize(2, totalSamples, false, false, true);
-            bufferTreble.setSize(2, totalSamples, false, false, true);
-        }
         bufferBass.clear(0, totalSamples);
         bufferTreble.clear(0, totalSamples);
+        if (captureDryBypass)
+            bufferDryBypass.clear(0, totalSamples);
     }
+
+    auto renderSegment = [&](int segStart, int segLen) noexcept
+    {
+        if (segLen <= 0)
+            return;
+
+        if (!useMicPath)
+        {
+            juce::AudioBuffer<float> subBuffer(
+                buffer.getArrayOfWritePointers(),
+                buffer.getNumChannels(),
+                segStart,
+                segLen);
+            sfEngine.renderBlock(subBuffer);
+        }
+        else
+        {
+            const float frac0 = static_cast<float>(segStart) / static_cast<float>(totalSamples);
+            const float frac1 = static_cast<float>(segStart + segLen) / static_cast<float>(totalSamples);
+            const float segCenter0 = startSplitCenter + (endSplitCenter - startSplitCenter) * frac0;
+            const float segCenter1 = startSplitCenter + (endSplitCenter - startSplitCenter) * frac1;
+            const float segWidth0  = startSplitWidth  + (endSplitWidth  - startSplitWidth)  * frac0;
+            const float segWidth1  = startSplitWidth  + (endSplitWidth  - startSplitWidth)  * frac1;
+
+            sfEngine.renderSplitBlock(bufferBass,
+                                      bufferTreble,
+                                      captureDryBypass ? &bufferDryBypass : nullptr,
+                                      segStart,
+                                      segLen,
+                                      segCenter0,
+                                      segCenter1,
+                                      segWidth0,
+                                      segWidth1);
+        }
+    };
 
     for (const auto metadata : midiMessages)
     {
+        const int absPos = metadata.samplePosition;
+        if (absPos < midiWindowStart)
+            continue;
+        if (absPos >= midiWindowEnd)
+            break;
+
         const auto message = metadata.getMessage();
-        const int messageSample = juce::jlimit(0, totalSamples, metadata.samplePosition);
+        const int messageSample = juce::jlimit(0, totalSamples, absPos - midiWindowStart);
 
         if (messageSample > currentSample)
         {
-            const int samplesToRender = messageSample - currentSample;
-            if (micBypassed)
-            {
-                juce::AudioBuffer<float> subBuffer(
-                    buffer.getArrayOfWritePointers(),
-                    buffer.getNumChannels(),
-                    currentSample,
-                    samplesToRender);
-                sfEngine.renderBlock(subBuffer);
-            }
-            else
-            {
-                sfEngine.renderSplitBlock(bufferBass, bufferTreble,
-                                          currentSample, samplesToRender,
-                                          splitCenterNote, splitCrossfadeWidth);
-            }
+            renderSegment(currentSample, messageSample - currentSample);
             currentSample = messageSample;
         }
 
@@ -330,7 +412,6 @@ void BosendorferAudioProcessor::renderSoundFontBlock(juce::AudioBuffer<float>& b
 
         if (message.isNoteOn())
         {
-            // Velocity curve strictly governs how key strike velocity maps to sample layer selection & volume
             const float rawVel = message.getFloatVelocity();
             lastNoteVelocity.store(rawVel, std::memory_order_relaxed);
             noteHitCounter.fetch_add(1, std::memory_order_relaxed);
@@ -371,64 +452,33 @@ void BosendorferAudioProcessor::renderSoundFontBlock(juce::AudioBuffer<float>& b
         }
         else if (message.isProgramChange())
         {
-            selectPreset(message.getProgramChangeNumber());
+            // Lock-free / non-blocking realtime preset switch (no ValueTree mutation on audio thread)
+            sfEngine.setPresetIndexRealtime(message.getProgramChangeNumber());
         }
     }
 
     if (currentSample < totalSamples)
-    {
-        const int samplesToRender = totalSamples - currentSample;
-        if (micBypassed)
-        {
-            juce::AudioBuffer<float> subBuffer(
-                buffer.getArrayOfWritePointers(),
-                buffer.getNumChannels(),
-                currentSample,
-                samplesToRender);
-            sfEngine.renderBlock(subBuffer);
-        }
-        else
-        {
-            sfEngine.renderSplitBlock(bufferBass, bufferTreble,
-                                      currentSample, samplesToRender,
-                                      splitCenterNote, splitCrossfadeWidth);
-        }
-    }
+        renderSegment(currentSample, totalSamples - currentSample);
 }
 
-void BosendorferAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void BosendorferAudioProcessor::processChunk(juce::AudioBuffer<float>& chunkBuffer,
+                                             const juce::MidiBuffer& midiMessages,
+                                             int midiWindowStart,
+                                             int midiWindowLength) noexcept
 {
-    juce::ScopedNoDenormals noDenormals;
-
-    // 1. Check license & 7-day trial state (audio stays active if trial expires mid-session; muted on next launch)
-    const bool licensed = LicenseManager::getInstance().isLicensed();
-
-    if (!licensed && trialExpiredAtLaunch.load(std::memory_order_relaxed))
-    {
-        buffer.clear();
-        rmsLeft.store(0.0f, std::memory_order_relaxed);
-        rmsRight.store(0.0f, std::memory_order_relaxed);
-        return;
-    }
-
-    // 2. Standard TSF MIDI & convolution processing continues below...
-    buffer.clear();
-
-    const int numSamples = buffer.getNumSamples();
-    if (numSamples <= 0 || !sfEngine.isLoaded())
+    const int numSamples = chunkBuffer.getNumSamples();
+    const int numChannels = chunkBuffer.getNumChannels();
+    if (numSamples <= 0 || numChannels <= 0)
         return;
 
-    // Merge on-screen 97-key keyboard state with incoming hardware MIDI
-    keyboardState.processNextMidiBuffer(midiMessages, 0, numSamples, true);
-
-    const float velCurve       = apvts.getRawParameterValue(IDs::velCurve.getParamID())->load();
-    const float keyNoiseGain   = apvts.getRawParameterValue(IDs::keyNoise.getParamID())->load();
-    const float pedalNoiseGain = apvts.getRawParameterValue(IDs::pedalNoise.getParamID())->load();
-    const float lidPos         = apvts.getRawParameterValue(IDs::lidPosition.getParamID())->load();
-    const float tuningSt       = apvts.getRawParameterValue(IDs::tuningSt.getParamID())->load();
-    const bool micBypassed     = apvts.getRawParameterValue(IDs::micSectionBypassed.getParamID())->load() > 0.5f;
-    const float splitCenter    = apvts.getRawParameterValue(IDs::splitCenter.getParamID())->load();
-    const float splitWidth     = apvts.getRawParameterValue(IDs::splitWidth.getParamID())->load();
+    const float velCurve       = paramVelCurve           != nullptr ? paramVelCurve->load(std::memory_order_relaxed) : 1.0f;
+    const float keyNoiseGain   = paramKeyNoise           != nullptr ? paramKeyNoise->load(std::memory_order_relaxed) : 0.35f;
+    const float pedalNoiseGain = paramPedalNoise         != nullptr ? paramPedalNoise->load(std::memory_order_relaxed) : 0.65f;
+    const float lidPos         = paramLidPosition        != nullptr ? paramLidPosition->load(std::memory_order_relaxed) : 1.0f;
+    const float tuningSt       = paramTuningSt           != nullptr ? paramTuningSt->load(std::memory_order_relaxed) : 0.0f;
+    const bool  micBypassed    = paramMicSectionBypassed != nullptr && (paramMicSectionBypassed->load(std::memory_order_relaxed) > 0.5f);
+    const float splitCenter    = paramSplitCenter        != nullptr ? paramSplitCenter->load(std::memory_order_relaxed) : 61.0f;
+    const float splitWidth     = paramSplitWidth         != nullptr ? paramSplitWidth->load(std::memory_order_relaxed) : 16.0f;
 
     if (pendingSustainEvent.exchange(false, std::memory_order_relaxed))
     {
@@ -438,39 +488,134 @@ void BosendorferAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
             sfEngine.controlChange(ch, 64, ccVal);
     }
 
-    sfEngine.setTuningSemitones(tuningSt);
+    // Smooth fine tuning & split zone parameters
+    smoothedTuningSt.setTargetValue(juce::jlimit(-12.0f, 12.0f, tuningSt));
+    const float smoothedTuningVal = smoothedTuningSt.skip(numSamples);
+    sfEngine.setTuningSemitones(smoothedTuningVal);
+
+    smoothedSplitCenter.setTargetValue(juce::jlimit(21.0f, 108.0f, splitCenter));
+    smoothedSplitWidth.setTargetValue(juce::jlimit(1.0f, 24.0f, splitWidth));
+    const float splitCenterStart = smoothedSplitCenter.getCurrentValue();
+    const float splitWidthStart  = smoothedSplitWidth.getCurrentValue();
+    const float splitCenterEnd   = smoothedSplitCenter.skip(numSamples);
+    const float splitWidthEnd    = smoothedSplitWidth.skip(numSamples);
+
     acousticEngine.setMicSectionBypassed(micBypassed);
     acousticEngine.setLidPosition(lidPos, softPedalDown.load(std::memory_order_relaxed));
 
-    // 1. Render TSF sample voices into buffer
-    renderSoundFontBlock(buffer, midiMessages, velCurve, keyNoiseGain, pedalNoiseGain, micBypassed, splitCenter, splitWidth);
+    const bool useMicPath       = (numChannels >= 2) && acousticEngine.needsMicConvolutionPath();
+    const bool captureDryBypass = useMicPath && acousticEngine.needsDryBypassBuffer();
 
-    // 2. Synthesize damper clunk into buffer:
-    damperClunk.processAndAdd(buffer, numSamples);
+    // 1. Render TSF sample voices into chunkBuffer (or bufferBass/bufferTreble + optional bufferDryBypass)
+    renderSoundFontBlock(chunkBuffer, midiMessages, midiWindowStart, midiWindowLength,
+                         velCurve, keyNoiseGain, pedalNoiseGain,
+                         useMicPath, captureDryBypass,
+                         splitCenterStart, splitCenterEnd,
+                         splitWidthStart, splitWidthEnd);
 
-    // 3. Run buffer into acousticEngine (mics + crossfeed + room IR)
-    // The synthesized clunk naturally reflects through the mic and hall convolution!
+    // 2. Synthesize damper clunk into chunkBuffer (reflects through mic & hall IRs)
+    damperClunk.processAndAdd(chunkBuffer, numSamples);
+
+    // 3. Queue any pending IR changes lock-free to background thread & run acousticEngine
     updateImpulses(false);
 
-    const float bassGain   = apvts.getRawParameterValue(IDs::bassMicGain.getParamID())->load();
-    const float trebleGain = apvts.getRawParameterValue(IDs::trebleMicGain.getParamID())->load();
-    const float crossfeed  = apvts.getRawParameterValue(IDs::micCrossfeed.getParamID())->load();
-    const float roomMix    = apvts.getRawParameterValue(IDs::roomMix.getParamID())->load();
-    const float masterGain = apvts.getRawParameterValue(IDs::masterGain.getParamID())->load();
+    const float bassGain   = paramBassMicGain   != nullptr ? paramBassMicGain->load(std::memory_order_relaxed) : 0.0f;
+    const float trebleGain = paramTrebleMicGain != nullptr ? paramTrebleMicGain->load(std::memory_order_relaxed) : 0.0f;
+    const float crossfeed  = paramMicCrossfeed  != nullptr ? paramMicCrossfeed->load(std::memory_order_relaxed) : 0.15f;
+    const float roomMix    = paramRoomMix       != nullptr ? paramRoomMix->load(std::memory_order_relaxed) : 0.25f;
+    const float masterGain = paramMasterGain    != nullptr ? paramMasterGain->load(std::memory_order_relaxed) : 0.0f;
 
-    acousticEngine.processSplit(buffer, bufferBass, bufferTreble, bassGain, trebleGain, crossfeed, roomMix);
+    acousticEngine.processSplit(chunkBuffer,
+                                bufferBass,
+                                bufferTreble,
+                                captureDryBypass ? &bufferDryBypass : nullptr,
+                                bassGain, trebleGain, crossfeed, roomMix);
 
-    // 4. Apply Master Volume (with Una Corda -2.5 dB attenuation when soft pedal is active)
+    // 4. Apply Smoothed Master Volume (with Una Corda -2.5 dB attenuation) + 7 Hz DC Blocker + NaN/Inf Guard
     const float unaCordaDb = softPedalDown.load(std::memory_order_relaxed) ? -2.5f : 0.0f;
-    buffer.applyGain(juce::Decibels::decibelsToGain(masterGain + unaCordaDb));
+    const float targetMasterLinear = juce::Decibels::decibelsToGain(juce::jlimit(-48.0f, 12.0f, masterGain + unaCordaDb));
+    smoothedMasterGain.setTargetValue(targetMasterLinear);
+
+    float* outL = chunkBuffer.getWritePointer(0);
+    float* outR = numChannels > 1 ? chunkBuffer.getWritePointer(1) : nullptr;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float gain = smoothedMasterGain.getNextValue();
+
+        // Left channel: gain -> soft-knee headroom protection -> DC blocker -> NaN/Inf guard
+        float sL = outL[i] * gain;
+        if (!std::isfinite(sL)) sL = 0.0f;
+        const float absL = std::abs(sL);
+        if (absL > 0.90f)
+            sL = (sL >= 0.0f ? 1.0f : -1.0f) * (0.90f + 0.095f * std::tanh((absL - 0.90f) / 0.095f));
+        const float yL = sL - dcPrevIn[0] + dcCoeff * dcPrevOut[0];
+        dcPrevIn[0] = sL;
+        dcPrevOut[0] = std::isfinite(yL) ? yL : 0.0f;
+        outL[i] = dcPrevOut[0];
+
+        if (outR != nullptr)
+        {
+            float sR = outR[i] * gain;
+            if (!std::isfinite(sR)) sR = 0.0f;
+            const float absR = std::abs(sR);
+            if (absR > 0.90f)
+                sR = (sR >= 0.0f ? 1.0f : -1.0f) * (0.90f + 0.095f * std::tanh((absR - 0.90f) / 0.095f));
+            const float yR = sR - dcPrevIn[1] + dcCoeff * dcPrevOut[1];
+            dcPrevIn[1] = sR;
+            dcPrevOut[1] = std::isfinite(yR) ? yR : 0.0f;
+            outR[i] = dcPrevOut[1];
+        }
+    }
+}
+
+void BosendorferAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    const int numSamples = buffer.getNumSamples();
+    const int numChannels = buffer.getNumChannels();
+
+    // 1. Check license & 7-day trial state (audio stays active if trial expires mid-session; muted on next launch)
+    const bool licensed = LicenseManager::getInstance().isLicensed();
+
+    if (!licensed && trialExpiredAtLaunch.load(std::memory_order_relaxed))
+    {
+        buffer.clear();
+        smoothedMasterGain.setCurrentAndTargetValue(0.0f);
+        rmsLeft.store(0.0f, std::memory_order_relaxed);
+        rmsRight.store(0.0f, std::memory_order_relaxed);
+        return;
+    }
+
+    // 2. Standard TSF MIDI & convolution processing continues below...
+    buffer.clear();
+
+    if (numSamples <= 0 || numChannels <= 0 || !sfEngine.isLoaded())
+        return;
+
+    // Merge on-screen 97-key keyboard state with incoming hardware MIDI
+    keyboardState.processNextMidiBuffer(midiMessages, 0, numSamples, true);
+
+    // Chunk oversized host blocks to <= preparedBlockSize so scratch buffers & Convolution
+    // never reallocate or exceed their prepared maximumBlockSize on the audio thread.
+    const int maxChunk = juce::jmax(1, preparedBlockSize);
+    int offset = 0;
+    while (offset < numSamples)
+    {
+        const int chunkLen = juce::jmin(maxChunk, numSamples - offset);
+        juce::AudioBuffer<float> chunkView(buffer.getArrayOfWritePointers(), numChannels, offset, chunkLen);
+        processChunk(chunkView, midiMessages, offset, chunkLen);
+        offset += chunkLen;
+    }
 
     rmsLeft.store(buffer.getRMSLevel(0, 0, numSamples), std::memory_order_relaxed);
-    rmsRight.store(buffer.getNumChannels() > 1 ? buffer.getRMSLevel(1, 0, numSamples) : rmsLeft.load(std::memory_order_relaxed),
+    rmsRight.store(numChannels > 1 ? buffer.getRMSLevel(1, 0, numSamples) : rmsLeft.load(std::memory_order_relaxed),
                    std::memory_order_relaxed);
 
     // Push post-convolution stereo samples into lock-free ring buffer for CenterMonitorView goniometer
     const float* outL = buffer.getReadPointer(0);
-    const float* outR = buffer.getNumChannels() > 1 ? buffer.getReadPointer(1) : outL;
+    const float* outR = numChannels > 1 ? buffer.getReadPointer(1) : outL;
     const int step = juce::jmax(1, numSamples / 32);
     for (int i = 0; i < numSamples; i += step)
     {

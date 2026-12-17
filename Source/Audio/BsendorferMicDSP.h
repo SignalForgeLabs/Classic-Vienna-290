@@ -8,7 +8,7 @@
 #include <vector>
 
 // Define tsf implementation header guard in your main .cpp, not here
-#include "../ThirdParty/tsf.h"
+#include "tsf.h"
 
 class BsendorferMicDSP
 {
@@ -56,10 +56,10 @@ private:
     std::atomic<float> splitCenterNote   { 60.0f }; // C4
     std::atomic<float> overlapWidth      { 7.0f };  // 7 semitones (Perfect 5th)
     std::atomic<float> crossfeedAmount   { 0.15f }; // subtle soundboard bleed
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedCrossfeed;
 
     double sampleRate = 44100.0;
     int maxBlockSize  = 512;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BsendorferMicDSP)
 };
-

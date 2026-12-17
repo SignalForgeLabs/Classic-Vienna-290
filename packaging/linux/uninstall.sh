@@ -57,17 +57,22 @@ rm -f "$DEST_BIN/classic-vienna-290"
 rm -f "$DEST_BIN/bosendorfer-imperial-290"
 rm -f "$DEST_BIN/classic-vienna-290-uninstall"
 
-# 3. Remove Desktop & Application Menu Shortcuts
+# 3. Remove Desktop & Application Menu Shortcuts + Icons
 DESKTOP_DIR="$USER_HOME/Desktop"
 APPS_DIR="$USER_HOME/.local/share/applications"
-echo "[3/4] Removing Desktop and Application menu shortcuts ..."
+echo "[3/4] Removing Desktop and Application menu shortcuts and icons ..."
 rm -f "$APPS_DIR/classic-vienna-290.desktop"
 rm -f "$APPS_DIR/bosendorfer-imperial-290.desktop"
 rm -f "$DESKTOP_DIR/Classic_Vienna_290.desktop"
 rm -f "$DESKTOP_DIR/Bosendorfer_Imperial_290.desktop"
+rm -f "$USER_HOME/.local/share/icons/hicolor/512x512/apps/classic_290.png"
+rm -f "$USER_HOME/.local/share/icons/hicolor/scalable/apps/classic_290.svg"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPS_DIR" 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$USER_HOME/.local/share/icons/hicolor" 2>/dev/null || true
 fi
 
 # 4. Check for System-Wide (.deb / /usr) Installation

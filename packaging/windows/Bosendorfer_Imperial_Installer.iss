@@ -2,7 +2,7 @@
 ; Compatible with Inno Setup 6.x
 
 #define MyAppName "Classic Vienna 290"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "Signal Forge Audio Labs"
 #define MyAppURL "https://sfalabs.digital"
 #define MyAppExeName "Classic Vienna 290.exe"
@@ -21,6 +21,7 @@ DefaultGroupName=Signal Forge Audio Labs\Classic Vienna 290
 DisableProgramGroupPage=no
 OutputBaseFilename=Classic_Vienna_290_Windows_Setup_v{#MyAppVersion}
 OutputDir=..\..\dist\windows
+SetupIconFile=..\..\assets\icons\exported\ico\classic_290.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -29,7 +30,7 @@ PrivilegesRequired=admin
 Uninstallable=yes
 CreateUninstallRegKey=yes
 UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\classic_290.ico
 UninstallFilesDir={app}
 ChangesEnvironment=no
 
@@ -57,19 +58,20 @@ Source: "..\..\build\ClassicVienna290_artefacts\VST3\{#MyPluginName}\*"; DestDir
 Source: "..\..\build\ClassicVienna290_artefacts\Release\Standalone\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: standalone
 Source: "..\..\build\ClassicVienna290_artefacts\Standalone\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: standalone
 
-; 3. Documentation & Uninstaller Scripts
+; 3. Documentation, Icons & Uninstaller Scripts
 Source: "..\common\README_INSTALL.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion; Components: docs
+Source: "..\..\assets\icons\exported\ico\classic_290.ico"; DestDir: "{app}"; DestName: "classic_290.ico"; Flags: ignoreversion
 Source: "uninstall_windows.bat"; DestDir: "{app}"; DestName: "Uninstall Classic Vienna 290.bat"; Flags: ignoreversion
 Source: "uninstall_windows.ps1"; DestDir: "{app}"; DestName: "Uninstall Classic Vienna 290.ps1"; Flags: ignoreversion
 
 [Icons]
 ; Start Menu Shortcuts
-Name: "{group}\{#MyAppName} Standalone"; Filename: "{app}\{#MyAppExeName}"; Components: standalone
+Name: "{group}\{#MyAppName} Standalone"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\classic_290.ico"; Comment: "Concert Grand Piano"; Components: standalone
 Name: "{group}\Documentation"; Filename: "{app}\README.txt"; Components: docs
-Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"; IconFilename: "{app}\classic_290.ico"
 
 ; Desktop Shortcut
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Components: standalone
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\classic_290.ico"; Comment: "Concert Grand Piano"; Tasks: desktopicon; Components: standalone
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Components: standalone
